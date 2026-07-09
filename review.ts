@@ -1298,11 +1298,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
 	pi.registerCommand("review", {
 		description: "Review code changes (PR, uncommitted, branch, commit, or folder)",
 		handler: async (args, ctx) => {
-			if (!ctx.hasUI) {
-				ctx.ui.notify("Review requires interactive mode", "error");
-				return;
-			}
-
 			// Check if we're already in a review
 			if (reviewOriginId) {
 				ctx.ui.notify("Already in a review. Use /end-review to finish first.", "warning");
@@ -1332,6 +1327,7 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					// Handle PR checkout (async operation)
 					target = await handlePrCheckout(ctx, parsed.target.ref);
 					if (!target) {
+						if (!ctx.hasUI) return;
 						ctx.ui.notify("PR review failed. Returning to review menu.", "warning");
 					}
 				} else {
@@ -1339,8 +1335,14 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				}
 			}
 
-			// If no args or invalid args, show selector
+			// If no args or invalid args, show selector in interactive modes.
+			// Print/json modes cannot prompt, so they require direct arguments such as
+			// `pi -p "/review branch main"`.
 			if (!target) {
+				if (!ctx.hasUI) {
+					ctx.ui.notify("Review requires direct arguments in non-interactive mode (for example: /review branch main)", "error");
+					return;
+				}
 				fromSelector = true;
 			}
 
@@ -1359,10 +1361,11 @@ export default function reviewExtension(pi: ExtensionAPI) {
 				const entries = ctx.sessionManager.getEntries();
 				const messageCount = entries.filter((e) => e.type === "message").length;
 
-				// In an empty session, default to fresh review mode so /end-review works consistently.
-				let useFreshSession = messageCount === 0;
+				// In an empty interactive session, default to fresh review mode so /end-review works consistently.
+				// Non-interactive print/json runs have no UI for session branching/return, so run in-place.
+				let useFreshSession = ctx.hasUI && messageCount === 0;
 
-				if (messageCount > 0) {
+				if (ctx.hasUI && messageCount > 0) {
 					// Existing session - ask user which mode they want
 					const choice = await ctx.ui.select("Start review in:", ["Empty branch", "Current session"]);
 
@@ -1378,7 +1381,13 @@ export default function reviewExtension(pi: ExtensionAPI) {
 					useFreshSession = choice === "Empty branch";
 				}
 
-				await executeReview(ctx, target, useFreshSession, { extraInstruction });
+				const started = await executeReview(ctx, target, useFreshSession, { extraInstruction });
+				if (started && !ctx.hasUI) {
+					// pi.sendUserMessage is fire-and-forget; give the queued prompt a tick to
+					// start, then wait so print/json mode emits the review result before exit.
+					await new Promise<void>((resolve) => setTimeout(resolve, 0));
+					await ctx.waitForIdle();
+				}
 				return;
 			}
 		},
