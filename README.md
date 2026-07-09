@@ -34,6 +34,12 @@ It also supports custom shared instructions that are loaded from `REVIEW_GUIDELI
 /review branch main --extra "focus on performance and error handling"
 ```
 
+Non-interactive/print mode works with direct arguments:
+
+```bash
+pi -p "/review branch main"
+```
+
 When a review session is active, finish it with:
 
 ```bash
